@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nearby Radar</title>
+<style>
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,sans-serif; background:#0b0f14; color:#eee; min-height:100vh; display:flex; flex-direction:column; align-items:center; }
+  .screen { width:100%; max-width:520px; padding:1rem; display:flex; flex-direction:column; align-items:center; gap:1rem; }
+  .hidden { display:none !important; }
+  h1 { font-size:1.3rem; margin:1rem 0 0; }
+  form, .panel { background:#161c24; padding:1.2rem; border-radius:12px; width:100%; display:flex; flex-direction:column; gap:.8rem; }
+  input[type=text] { padding:.7rem; border-radius:8px; border:1px solid #333; background:#0b0f14; color:#eee; font-size:1rem; }
+  .gender { display:flex; gap:.6rem; }
+  .gender label { flex:1; text-align:center; padding:.7rem; border-radius:8px; border:2px solid #333; cursor:pointer; }
+  .gender input { display:none; }
+  .gender label.m:has(input:checked) { border-color:#2f8bff; background:#2f8bff22; }
+  .gender label.f:has(input:checked) { border-color:#ff69b4; background:#ff69b422; }
+  button, select { padding:.6rem 1rem; border-radius:8px; border:1px solid #444; background:#222b36; color:#eee; font-size:.95rem; cursor:pointer; }
+  button.primary { background:#2f8bff; border-color:#2f8bff; font-weight:600; }
+  .bar { display:flex; gap:.6rem; flex-wrap:wrap; justify-content:center; align-items:center; font-size:.9rem; }
+  #radar { width:min(480px,94vw); aspect-ratio:1; touch-action:manipulation; }
+  .info { font-size:.9rem; color:#9ab; text-align:center; min-height:2.6em; }
+  .err { color:#f88; }
+  .legend span { margin:0 .6rem; }
+</style>
+</head>
+<body>
+<!-- Join screen -->
+<div class="screen" id="joinScreen">
+  <h1>📡 Nearby Radar</h1>
+  <form id="joinForm">
+    <input type="text" id="name" placeholder="Your name" maxlength="24" required>
+    <div class="gender">
+      <label class="m"><input type="radio" name="gender" value="male" required> ♂ Male<br><small>blue pin</small></label>
+      <label class="f"><input type="radio" name="gender" value="female"> ♀ Female<br><small>pink pin</small></label>
+    </div>
+    <button class="primary" type="submit">Join radar</button>
+    <div id="joinErr" class="err"></div>
+    <small style="color:#789">Your phone's location is shared with people nearby (as distance and direction only, never raw coordinates).</small>
+  </form>
+</div>
+
+<!-- Radar screen -->
+<div class="screen hidden" id="radarScreen">
+  <div class="bar">
+    <b id="me"></b>
+    <label>Range <select id="radius">
+      <option value="100">100 m</option><option value="500" selected>500 m</option>
+      <option value="1000">1 km</option><option value="2000">2 km</option><option value="5000">5 km</option>
+    </select></label>
+    <button id="leave">Leave</button>
+  </div>
+  <svg id="radar" viewBox="-200 -200 400 400"></svg>
+  <div class="info" id="info">Getting your location…</div>
+  <div class="bar legend"><span>🔵 Male</span><span>🩷 Female</span><span>You = centre</span></div>
+  <div class="panel">
+    <div class="bar">
+      <button id="sim">Add 20 test users around me</button>
+      <span id="count" style="color:#789"></span>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const COLORS = { male:"#2f8bff", female:"#ff69b4" };
+const PIN = "M0 0C-3 -5 -8 -9 -8 -16a8 8 0 0 1 16 0c0 7 -5 11 -8 16zM0 -13a3 3 0 1 0 0 -6a3 3 0 0 0 0 6z";
+let me = JSON.parse(sessionStorage.getItem("me") || "null"); // per-tab, so several tabs = several users
+let pos = null, radius = 500, others = [], selected = null, watchId = null, timers = [];
+
+const api = (method, url, body) => fetch(url, { method, headers:{ "Content-Type":"application/json" }, body: body ? JSON.stringify(body) : undefined }).then(r => r.json());
+
+$("joinForm").onsubmit = async e => {
+  e.preventDefault();
+  const r = await api("POST", "/api/join", { name: $("name").value, gender: document.querySelector("[name=gender]:checked").value });
+  if (r.error) { $("joinErr").textContent = r.error; return; }
+  me = { id: r.id, name: $("name").value.trim(), gender: document.querySelector("[name=gender]:checked").value };
+  sessionStorage.setItem("me", JSON.stringify(me));
+  startRadar();
+};
+
+function startRadar() {
+  $("joinScreen").classList.add("hidden");
+  $("radarScreen").classList.remove("hidden");
+  $("me").innerHTML = `<span style="color:${COLORS[me.gender]}">●</span> ${me.name}`;
+  if (!navigator.geolocation) { $("info").innerHTML = '<span class="err">Geolocation not supported.</span>'; return; }
+  watchId = navigator.geolocation.watchPosition(p => {
+    pos = p.coords;
+    api("POST", "/api/loc", { id: me.id, lat: pos.latitude, lon: pos.longitude });
+  }, err => {
+    $("info").innerHTML = `<span class="err">Location error: ${err.message}</span>`;
+  }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+  poll();
+  timers.push(setInterval(poll, 2000));
+}
+
+async function poll() {
+  const r = await api("GET", `/api/nearby?id=${me.id}&radius=${radius}`);
+  if (r.error) { // server restarted / session expired
+    sessionStorage.removeItem("me"); location.reload(); return;
+  }
+  others = r.others;
+  $("count").textContent = `${r.total} online`;
+  draw();
+}
+
+function fmt(m) { return m < 1000 ? m + " m" : (m / 1000).toFixed(2) + " km"; }
+
+function draw() {
+  const R = 170, svg = $("radar");
+  let s = `<defs><radialGradient id="g"><stop offset="0" stop-color="#14323d"/><stop offset="1" stop-color="#0b1a22"/></radialGradient></defs>
+    <circle r="${R}" fill="url(#g)" stroke="#3ddc97" stroke-width="2"/>
+    <circle r="${R*2/3}" fill="none" stroke="#3ddc9744"/><circle r="${R/3}" fill="none" stroke="#3ddc9744"/>
+    <line x1="${-R}" y1="0" x2="${R}" y2="0" stroke="#3ddc9722"/><line x1="0" y1="${-R}" x2="0" y2="${R}" stroke="#3ddc9722"/>
+    <text y="${-R-6}" text-anchor="middle" fill="#3ddc97" font-size="11">N</text>
+    <text x="${R/3}" y="-3" fill="#3ddc9799" font-size="8">${fmt(Math.round(radius/3))}</text>
+    <text x="${R*2/3}" y="-3" fill="#3ddc9799" font-size="8">${fmt(Math.round(radius*2/3))}</text>
+    <g><line x1="0" y1="0" x2="0" y2="${-R}" stroke="#3ddc97" stroke-width="1.5" opacity=".6">
+      <animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="4s" repeatCount="indefinite"/></line></g>`;
+  for (const o of others) {
+    const px = (o.x / radius) * R, py = -(o.y / radius) * R;
+    const sel = selected === o.id;
+    s += `<g class="pin" data-id="${o.id}" transform="translate(${px.toFixed(1)},${py.toFixed(1)})" style="cursor:pointer">
+      <circle r="12" fill="transparent"/>
+      <path d="${PIN}" fill="${COLORS[o.gender]}" stroke="${sel ? "#fff" : "#000a"}" stroke-width="${sel ? 1.5 : .8}" transform="scale(.8)"/>
+      ${sel ? `<text y="-24" text-anchor="middle" fill="#fff" font-size="10">${o.name.replace(/</g,"&lt;")}</text>` : ""}</g>`;
+  }
+  // me: always at the centre
+  s += `<g><circle r="14" fill="${COLORS[me.gender]}22"><animate attributeName="r" values="8;18;8" dur="2.4s" repeatCount="indefinite"/></circle>
+    <path d="${PIN}" fill="${COLORS[me.gender]}" stroke="#fff" stroke-width="1.5"/></g>`;
+  svg.innerHTML = s;
+  svg.querySelectorAll(".pin").forEach(g => g.onclick = () => { selected = selected === g.dataset.id ? null : g.dataset.id; draw(); updateInfo(); });
+  updateInfo();
+}
+
+function updateInfo() {
+  const sel = others.find(o => o.id === selected);
+  if (sel) $("info").textContent = `${sel.name} · ${sel.gender} · ${fmt(sel.d)} away`;
+  else if (!pos) $("info").textContent = "Getting your location…";
+  else $("info").textContent = others.length ? `${others.length} nearby — tap a pin for details` : `Nobody within ${fmt(radius)}`;
+}
+
+$("radius").onchange = e => { radius = +e.target.value; poll(); };
+$("sim").onclick = async () => {
+  const r = await api("POST", "/api/sim", { id: me.id, count: 20 });
+  if (r.error) $("info").innerHTML = `<span class="err">${r.error}</span>`; else poll();
+};
+$("leave").onclick = async () => {
+  await api("POST", "/api/leave", { id: me.id });
+  sessionStorage.removeItem("me");
+  location.reload();
+};
+window.addEventListener("pagehide", () => {}); // user stays until stale (60s) unless they tap Leave
+
+if (me) startRadar();
+</script>
+</body>
+</html>
