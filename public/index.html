@@ -20,16 +20,29 @@
   button, select { padding:.6rem 1rem; border-radius:8px; border:1px solid #444; background:#222b36; color:#eee; font-size:.95rem; cursor:pointer; }
   button.primary { background:#2f8bff; border-color:#2f8bff; font-weight:600; }
   .bar { display:flex; gap:.6rem; flex-wrap:wrap; justify-content:center; align-items:center; font-size:.9rem; }
-  #radar { width:min(480px,94vw); aspect-ratio:1; touch-action:manipulation; }
-  .info { font-size:.9rem; color:#9ab; text-align:center; min-height:2.6em; }
+  #radarScreen { position:fixed; top:0; bottom:0; left:50%; transform:translateX(-50%); width:100%; max-width:520px; display:flex; flex-direction:column; }
+  #radarArea { flex:0 0 75%; position:relative; min-height:0; background:#0e222b; border:2px solid #3ddc97; overflow:hidden; }
+  #radar { position:absolute; inset:0; width:100%; height:100%; touch-action:manipulation; }
+  .overlay { position:absolute; left:0; right:0; padding:.4rem; pointer-events:none; }
+  .overlay > *, .overlay .bar > * { pointer-events:auto; }
+  .overlay button, .overlay select { padding:.3rem .6rem; font-size:.85rem; }
+  #topBar { top:0; }
+  #bottomBar { bottom:0; display:flex; flex-direction:column; align-items:center; gap:.3rem; }
+  .info { font-size:.85rem; color:#cde; text-align:center; text-shadow:0 1px 3px #000; }
   .err { color:#f88; }
-  .legend span { margin:0 .6rem; }
-  #chatHead { display:flex; justify-content:space-between; align-items:center; gap:.6rem; }
-  #chatLog { height:220px; overflow-y:auto; display:flex; flex-direction:column; gap:.4rem; background:#0b0f14; border-radius:8px; padding:.6rem; }
-  .msg { max-width:80%; padding:.45rem .7rem; border-radius:12px; background:#2a3441; align-self:flex-start; overflow-wrap:anywhere; white-space:pre-wrap; }
+  #chat { flex:0 0 25%; min-height:0; display:flex; flex-direction:column; gap:.35rem; background:#161c24; padding:.4rem .5rem; }
+  #chatHead { display:flex; align-items:center; gap:.5rem; white-space:nowrap; }
+  #chatTitle { max-width:40%; overflow:hidden; text-overflow:ellipsis; }
+  #chats { flex:1; display:flex; gap:.3rem; overflow-x:auto; }
+  #chatHead button { padding:.15rem .5rem; font-size:.8rem; flex:none; }
+  #chatLog { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:.3rem; background:#0b0f14; border-radius:8px; padding:.4rem; font-size:.9rem; }
+  .msg { max-width:80%; padding:.3rem .6rem; border-radius:12px; background:#2a3441; align-self:flex-start; overflow-wrap:anywhere; white-space:pre-wrap; }
   .msg.mine { align-self:flex-end; background:#1f5fbf; }
-  #chatForm { display:flex; flex-direction:row; gap:.6rem; padding:0; background:none; }
+  .empty { margin:auto; color:#789; }
+  #chatForm { display:flex; flex-direction:row; gap:.4rem; padding:0; background:none; }
+  #chatForm input, #chatForm button { padding:.45rem .7rem; }
   #chatText { flex:1; min-width:0; }
+  button:disabled, input:disabled { opacity:.5; cursor:default; }
   .chip.unread { border-color:#ff4d4d; }
 </style>
 </head>
@@ -49,34 +62,33 @@
   </form>
 </div>
 
-<!-- Radar screen -->
-<div class="screen hidden" id="radarScreen">
-  <div class="bar">
-    <b id="me"></b>
-    <label>Range <select id="radius">
-      <option value="100">100 m</option><option value="500" selected>500 m</option>
-      <option value="1000">1 km</option><option value="2000">2 km</option><option value="5000">5 km</option>
-    </select></label>
-    <button id="leave">Leave</button>
+<!-- Radar screen: radar on the top 75%, chat card fixed to the bottom 25% -->
+<div class="hidden" id="radarScreen">
+  <div id="radarArea">
+    <svg id="radar"></svg>
+    <div class="overlay" id="topBar">
+      <div class="bar">
+        <b id="me"></b>
+        <label>Range <select id="radius">
+          <option value="100">100 m</option><option value="500" selected>500 m</option>
+          <option value="1000">1 km</option><option value="2000">2 km</option><option value="5000">5 km</option>
+        </select></label>
+        <button id="leave">Leave</button>
+      </div>
+    </div>
+    <div class="overlay" id="bottomBar">
+      <div class="info" id="info">Getting your location…</div>
+      <div class="bar"><button id="sim">Add 20 test users</button><span id="count" style="color:#9ab"></span></div>
+    </div>
   </div>
-  <svg id="radar" viewBox="-200 -200 400 400"></svg>
-  <div class="info" id="info">Getting your location…</div>
-  <div class="bar" id="chats"></div>
-  <div class="panel hidden" id="chat">
-    <div id="chatHead"><b id="chatTitle"></b><button id="chatClose">Close</button></div>
+  <div id="chat">
+    <div id="chatHead"><b id="chatTitle">Chat</b><div id="chats"></div><button id="chatClose">✕</button></div>
     <div id="chatLog"></div>
     <form id="chatForm">
       <input type="text" id="chatText" placeholder="Type a message" maxlength="500" autocomplete="off">
-      <button class="primary" type="submit">Send</button>
+      <button class="primary" type="submit" id="chatSend">Send</button>
     </form>
     <div id="chatErr" class="err"></div>
-  </div>
-  <div class="bar legend"><span>🔵 Male</span><span>🩷 Female</span><span>You = centre</span></div>
-  <div class="panel">
-    <div class="bar">
-      <button id="sim">Add 20 test users around me</button>
-      <span id="count" style="color:#789"></span>
-    </div>
   </div>
 </div>
 
@@ -104,6 +116,7 @@ $("joinForm").onsubmit = async e => {
 function startRadar() {
   $("joinScreen").classList.add("hidden");
   $("radarScreen").classList.remove("hidden");
+  renderChat();
   $("me").innerHTML = `<span style="color:${COLORS[me.gender]}">●</span> ${me.name}`;
   if (!navigator.geolocation) { $("info").innerHTML = '<span class="err">Geolocation not supported.</span>'; return; }
   watchId = navigator.geolocation.watchPosition(p => {
@@ -117,7 +130,10 @@ function startRadar() {
 }
 
 async function poll() {
-  const r = await api("GET", `/api/nearby?radius=${radius}&after=${lastSeq}`);
+  // the area is taller than it is wide, so ask far enough to reach its corners
+  const { clientWidth: w, clientHeight: h } = $("radar");
+  const reach = Math.ceil(radius * Math.hypot(1, h / (w || 1)));
+  const r = await api("GET", `/api/nearby?radius=${reach}&after=${lastSeq}`);
   if (r.error) { // server restarted / session expired
     sessionStorage.removeItem("me"); location.reload(); return;
   }
@@ -129,29 +145,40 @@ async function poll() {
 
 function fmt(m) { return m < 1000 ? m + " m" : (m / 1000).toFixed(2) + " km"; }
 
+// range = distance from you to the left or right edge; the taller top and bottom show a bit further
+function view() {
+  const svg = $("radar"), W = svg.clientWidth, H = svg.clientHeight;
+  const scale = (W / 2 - 12) / radius;
+  const shown = others.filter(o => Math.abs(o.x * scale) <= W / 2 - 10 && o.y * scale <= H / 2 - 55 && -o.y * scale <= H / 2 - 70);
+  return { svg, W, H, scale, shown };
+}
+
 function draw() {
-  const R = 170, svg = $("radar");
-  let s = `<defs><radialGradient id="g"><stop offset="0" stop-color="#14323d"/><stop offset="1" stop-color="#0b1a22"/></radialGradient></defs>
-    <circle r="${R}" fill="url(#g)" stroke="#3ddc97" stroke-width="2"/>
-    <circle r="${R*2/3}" fill="none" stroke="#3ddc9744"/><circle r="${R/3}" fill="none" stroke="#3ddc9744"/>
-    <line x1="${-R}" y1="0" x2="${R}" y2="0" stroke="#3ddc9722"/><line x1="0" y1="${-R}" x2="0" y2="${R}" stroke="#3ddc9722"/>
-    <text y="${-R-6}" text-anchor="middle" fill="#3ddc97" font-size="11">N</text>
-    <text x="${R/3}" y="-3" fill="#3ddc9799" font-size="8">${fmt(Math.round(radius/3))}</text>
-    <text x="${R*2/3}" y="-3" fill="#3ddc9799" font-size="8">${fmt(Math.round(radius*2/3))}</text>
-    <g><line x1="0" y1="0" x2="0" y2="${-R}" stroke="#3ddc97" stroke-width="1.5" opacity=".6">
+  const { svg, W, H, scale, shown } = view();
+  svg.setAttribute("viewBox", `${-W/2} ${-H/2} ${W} ${H}`);
+  const step = radius / 3, gap = step * scale, far = Math.hypot(W, H) / 2;
+  let s = "";
+  for (let k = -Math.floor(W / 2 / gap); k <= W / 2 / gap; k++)
+    s += `<line x1="${k*gap}" y1="${-H/2}" x2="${k*gap}" y2="${H/2}" stroke="#3ddc97${k ? "22" : "55"}"/>`;
+  for (let k = -Math.floor(H / 2 / gap); k <= H / 2 / gap; k++)
+    s += `<line x1="${-W/2}" y1="${k*gap}" x2="${W/2}" y2="${k*gap}" stroke="#3ddc97${k ? "22" : "55"}"/>`;
+  s += `<text x="${gap+3}" y="-4" fill="#3ddc97aa" font-size="10">${fmt(Math.round(step))}</text>
+    <text x="${2*gap+3}" y="-4" fill="#3ddc97aa" font-size="10">${fmt(Math.round(2*step))}</text>
+    <text x="6" y="${-H/2+58}" fill="#3ddc97" font-size="13">N</text>
+    <g><line x1="0" y1="0" x2="0" y2="${-far}" stroke="#3ddc97" stroke-width="1.5" opacity=".5">
       <animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="4s" repeatCount="indefinite"/></line></g>`;
-  for (const o of others) {
-    const px = (o.x / radius) * R, py = -(o.y / radius) * R;
+  for (const o of shown) {
+    const px = o.x * scale, py = -o.y * scale;
     const sel = selected === o.id;
     s += `<g class="pin" data-id="${o.id}" transform="translate(${px.toFixed(1)},${py.toFixed(1)})" style="cursor:pointer">
-      <circle r="12" fill="transparent"/>
-      ${chats[o.id]?.unread ? '<circle cx="8" cy="-18" r="4" fill="#ff4d4d"/>' : ""}
-      <path d="${PIN}" fill="${COLORS[o.gender]}" stroke="${sel ? "#fff" : "#000a"}" stroke-width="${sel ? 1.5 : .8}" transform="scale(.8)"/>
-      ${sel ? `<text y="-24" text-anchor="middle" fill="#fff" font-size="10">${o.name.replace(/</g,"&lt;")}</text>` : ""}</g>`;
+      <circle cy="-12" r="22" fill="transparent"/>
+      ${chats[o.id]?.unread ? '<circle cx="10" cy="-22" r="5" fill="#ff4d4d"/>' : ""}
+      <path d="${PIN}" fill="${COLORS[o.gender]}" stroke="${sel ? "#fff" : "#000a"}" stroke-width="${sel ? 1.5 : .8}" transform="scale(1.1)"/>
+      ${sel ? `<text y="-32" text-anchor="middle" fill="#fff" font-size="13">${o.name.replace(/&/g,"&amp;").replace(/</g,"&lt;")}</text>` : ""}</g>`;
   }
   // me: always at the centre
-  s += `<g><circle r="14" fill="${COLORS[me.gender]}22"><animate attributeName="r" values="8;18;8" dur="2.4s" repeatCount="indefinite"/></circle>
-    <path d="${PIN}" fill="${COLORS[me.gender]}" stroke="#fff" stroke-width="1.5"/></g>`;
+  s += `<g><circle r="18" fill="${COLORS[me.gender]}22"><animate attributeName="r" values="10;24;10" dur="2.4s" repeatCount="indefinite"/></circle>
+    <path d="${PIN}" fill="${COLORS[me.gender]}" stroke="#fff" stroke-width="1.5" transform="scale(1.3)"/></g>`;
   svg.innerHTML = s;
   svg.querySelectorAll(".pin").forEach(g => g.onclick = () => { openChat(g.dataset.id); });
   updateInfo();
@@ -161,7 +188,10 @@ function updateInfo() {
   const sel = others.find(o => o.id === selected);
   if (sel) $("info").textContent = `${sel.name} · ${sel.gender} · ${fmt(sel.d)} away`;
   else if (!pos) $("info").textContent = "Getting your location…";
-  else $("info").textContent = others.length ? `${others.length} nearby — tap a pin to message` : `Nobody within ${fmt(radius)}`;
+  else {
+    const n = view().shown.length;
+    $("info").textContent = n ? `${n} nearby — tap a pin to message` : `Nobody within ${fmt(radius)}`;
+  }
 }
 
 function saveChats() {
@@ -195,15 +225,23 @@ function renderChat() {
     return b;
   }));
   const c = chats[selected];
-  $("chat").classList.toggle("hidden", !c);
-  if (!c) return;
-  $("chatTitle").textContent = c.name;
-  $("chatLog").replaceChildren(...c.msgs.map(m => {
+  $("chatTitle").textContent = c ? c.name : "Chat";
+  $("chatClose").classList.toggle("hidden", !c);
+  $("chatText").disabled = $("chatSend").disabled = !c;
+  if (!c) $("chatErr").textContent = "";
+  const rows = (c ? c.msgs : []).map(m => {
     const d = document.createElement("div");
     d.className = m.mine ? "msg mine" : "msg";
     d.textContent = m.text;
     return d;
-  }));
+  });
+  if (!rows.length) {
+    const d = document.createElement("div");
+    d.className = "empty";
+    d.textContent = c ? "Say hello" : "Tap a pin to start chatting";
+    rows.push(d);
+  }
+  $("chatLog").replaceChildren(...rows);
   $("chatLog").scrollTop = $("chatLog").scrollHeight;
 }
 $("chatClose").onclick = () => { selected = null; renderChat(); draw(); };
@@ -230,7 +268,8 @@ $("leave").onclick = async () => {
 };
 window.addEventListener("pagehide", () => {}); // user stays until stale (60s) unless they tap Leave
 
-if (me) { startRadar(); renderChat(); }
+window.addEventListener("resize", () => { if (me) draw(); });
+if (me) startRadar();
 </script>
 </body>
 </html>
