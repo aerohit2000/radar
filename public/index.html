@@ -24,6 +24,13 @@
   .info { font-size:.9rem; color:#9ab; text-align:center; min-height:2.6em; }
   .err { color:#f88; }
   .legend span { margin:0 .6rem; }
+  #chatHead { display:flex; justify-content:space-between; align-items:center; gap:.6rem; }
+  #chatLog { height:220px; overflow-y:auto; display:flex; flex-direction:column; gap:.4rem; background:#0b0f14; border-radius:8px; padding:.6rem; }
+  .msg { max-width:80%; padding:.45rem .7rem; border-radius:12px; background:#2a3441; align-self:flex-start; overflow-wrap:anywhere; white-space:pre-wrap; }
+  .msg.mine { align-self:flex-end; background:#1f5fbf; }
+  #chatForm { display:flex; flex-direction:row; gap:.6rem; padding:0; background:none; }
+  #chatText { flex:1; min-width:0; }
+  .chip.unread { border-color:#ff4d4d; }
 </style>
 </head>
 <body>
@@ -54,6 +61,16 @@
   </div>
   <svg id="radar" viewBox="-200 -200 400 400"></svg>
   <div class="info" id="info">Getting your location…</div>
+  <div class="bar" id="chats"></div>
+  <div class="panel hidden" id="chat">
+    <div id="chatHead"><b id="chatTitle"></b><button id="chatClose">Close</button></div>
+    <div id="chatLog"></div>
+    <form id="chatForm">
+      <input type="text" id="chatText" placeholder="Type a message" maxlength="500" autocomplete="off">
+      <button class="primary" type="submit">Send</button>
+    </form>
+    <div id="chatErr" class="err"></div>
+  </div>
   <div class="bar legend"><span>🔵 Male</span><span>🩷 Female</span><span>You = centre</span></div>
   <div class="panel">
     <div class="bar">
@@ -68,15 +85,18 @@ const $ = id => document.getElementById(id);
 const COLORS = { male:"#2f8bff", female:"#ff69b4" };
 const PIN = "M0 0C-3 -5 -8 -9 -8 -16a8 8 0 0 1 16 0c0 7 -5 11 -8 16zM0 -13a3 3 0 1 0 0 -6a3 3 0 0 0 0 6z";
 let me = JSON.parse(sessionStorage.getItem("me") || "null"); // per-tab, so several tabs = several users
+if (me && !me.token) me = null; // session from an older version
+let chats = JSON.parse(sessionStorage.getItem("chats") || "{}"), lastSeq = +sessionStorage.getItem("lastSeq") || 0;
 let pos = null, radius = 500, others = [], selected = null, watchId = null, timers = [];
 
-const api = (method, url, body) => fetch(url, { method, headers:{ "Content-Type":"application/json" }, body: body ? JSON.stringify(body) : undefined }).then(r => r.json());
+const api = (method, url, body) => fetch(url, { method, headers:{ "Content-Type":"application/json", ...(me && { "X-Token": me.token }) }, body: body ? JSON.stringify(body) : undefined }).then(r => r.json());
 
 $("joinForm").onsubmit = async e => {
   e.preventDefault();
   const r = await api("POST", "/api/join", { name: $("name").value, gender: document.querySelector("[name=gender]:checked").value });
   if (r.error) { $("joinErr").textContent = r.error; return; }
-  me = { id: r.id, name: $("name").value.trim(), gender: document.querySelector("[name=gender]:checked").value };
+  sessionStorage.removeItem("chats"); sessionStorage.removeItem("lastSeq"); chats = {}; lastSeq = 0;
+  me = { id: r.id, token: r.token, name: $("name").value.trim(), gender: document.querySelector("[name=gender]:checked").value };
   sessionStorage.setItem("me", JSON.stringify(me));
   startRadar();
 };
@@ -88,7 +108,7 @@ function startRadar() {
   if (!navigator.geolocation) { $("info").innerHTML = '<span class="err">Geolocation not supported.</span>'; return; }
   watchId = navigator.geolocation.watchPosition(p => {
     pos = p.coords;
-    api("POST", "/api/loc", { id: me.id, lat: pos.latitude, lon: pos.longitude });
+    api("POST", "/api/loc", { lat: pos.latitude, lon: pos.longitude });
   }, err => {
     $("info").innerHTML = `<span class="err">Location error: ${err.message}</span>`;
   }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
@@ -97,11 +117,12 @@ function startRadar() {
 }
 
 async function poll() {
-  const r = await api("GET", `/api/nearby?id=${me.id}&radius=${radius}`);
+  const r = await api("GET", `/api/nearby?radius=${radius}&after=${lastSeq}`);
   if (r.error) { // server restarted / session expired
     sessionStorage.removeItem("me"); location.reload(); return;
   }
   others = r.others;
+  receive(r.messages);
   $("count").textContent = `${r.total} online`;
   draw();
 }
@@ -124,6 +145,7 @@ function draw() {
     const sel = selected === o.id;
     s += `<g class="pin" data-id="${o.id}" transform="translate(${px.toFixed(1)},${py.toFixed(1)})" style="cursor:pointer">
       <circle r="12" fill="transparent"/>
+      ${chats[o.id]?.unread ? '<circle cx="8" cy="-18" r="4" fill="#ff4d4d"/>' : ""}
       <path d="${PIN}" fill="${COLORS[o.gender]}" stroke="${sel ? "#fff" : "#000a"}" stroke-width="${sel ? 1.5 : .8}" transform="scale(.8)"/>
       ${sel ? `<text y="-24" text-anchor="middle" fill="#fff" font-size="10">${o.name.replace(/</g,"&lt;")}</text>` : ""}</g>`;
   }
@@ -131,7 +153,7 @@ function draw() {
   s += `<g><circle r="14" fill="${COLORS[me.gender]}22"><animate attributeName="r" values="8;18;8" dur="2.4s" repeatCount="indefinite"/></circle>
     <path d="${PIN}" fill="${COLORS[me.gender]}" stroke="#fff" stroke-width="1.5"/></g>`;
   svg.innerHTML = s;
-  svg.querySelectorAll(".pin").forEach(g => g.onclick = () => { selected = selected === g.dataset.id ? null : g.dataset.id; draw(); updateInfo(); });
+  svg.querySelectorAll(".pin").forEach(g => g.onclick = () => { openChat(g.dataset.id); });
   updateInfo();
 }
 
@@ -139,22 +161,76 @@ function updateInfo() {
   const sel = others.find(o => o.id === selected);
   if (sel) $("info").textContent = `${sel.name} · ${sel.gender} · ${fmt(sel.d)} away`;
   else if (!pos) $("info").textContent = "Getting your location…";
-  else $("info").textContent = others.length ? `${others.length} nearby — tap a pin for details` : `Nobody within ${fmt(radius)}`;
+  else $("info").textContent = others.length ? `${others.length} nearby — tap a pin to message` : `Nobody within ${fmt(radius)}`;
 }
+
+function saveChats() {
+  sessionStorage.setItem("chats", JSON.stringify(chats));
+  sessionStorage.setItem("lastSeq", lastSeq);
+}
+function receive(messages) {
+  let changed = false;
+  for (const m of messages) {
+    if (m.seq <= lastSeq) continue;
+    lastSeq = m.seq; changed = true;
+    const c = chats[m.from] ||= { name: m.name, gender: m.gender, msgs: [], unread: 0 };
+    c.msgs.push({ text: m.text, mine: false });
+    if (selected !== m.from) c.unread++;
+  }
+  if (changed) { saveChats(); renderChat(); }
+}
+function openChat(id) {
+  const o = others.find(o => o.id === id);
+  const c = chats[id] ||= { name: o.name, gender: o.gender, msgs: [], unread: 0 };
+  c.unread = 0; selected = id; $("chatErr").textContent = "";
+  saveChats(); renderChat(); draw();
+}
+function renderChat() {
+  // one button per conversation, so messages from out-of-range users can still be opened
+  $("chats").replaceChildren(...Object.entries(chats).filter(([, c]) => c.msgs.length).map(([id, c]) => {
+    const b = document.createElement("button");
+    b.className = c.unread ? "chip unread" : "chip";
+    b.textContent = `💬 ${c.name}${c.unread ? ` (${c.unread})` : ""}`;
+    b.onclick = () => openChat(id);
+    return b;
+  }));
+  const c = chats[selected];
+  $("chat").classList.toggle("hidden", !c);
+  if (!c) return;
+  $("chatTitle").textContent = c.name;
+  $("chatLog").replaceChildren(...c.msgs.map(m => {
+    const d = document.createElement("div");
+    d.className = m.mine ? "msg mine" : "msg";
+    d.textContent = m.text;
+    return d;
+  }));
+  $("chatLog").scrollTop = $("chatLog").scrollHeight;
+}
+$("chatClose").onclick = () => { selected = null; renderChat(); draw(); };
+$("chatForm").onsubmit = async e => {
+  e.preventDefault();
+  const to = selected, text = $("chatText").value.trim();
+  if (!to || !text) return;
+  const r = await api("POST", "/api/msg", { to, text });
+  if (r.error) { $("chatErr").textContent = r.error; return; }
+  chats[to].msgs.push({ text, mine: true });
+  $("chatText").value = ""; $("chatErr").textContent = "";
+  saveChats(); renderChat();
+};
 
 $("radius").onchange = e => { radius = +e.target.value; poll(); };
 $("sim").onclick = async () => {
-  const r = await api("POST", "/api/sim", { id: me.id, count: 20 });
+  const r = await api("POST", "/api/sim", { count: 20 });
   if (r.error) $("info").innerHTML = `<span class="err">${r.error}</span>`; else poll();
 };
 $("leave").onclick = async () => {
-  await api("POST", "/api/leave", { id: me.id });
-  sessionStorage.removeItem("me");
+  await api("POST", "/api/leave", {});
+  sessionStorage.clear();
   location.reload();
 };
 window.addEventListener("pagehide", () => {}); // user stays until stale (60s) unless they tap Leave
 
-if (me) startRadar();
+if (me) { startRadar(); renderChat(); }
 </script>
 </body>
 </html>

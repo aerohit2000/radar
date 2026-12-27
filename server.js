@@ -7,7 +7,19 @@ const crypto = require("crypto");
 
 const PORT = process.env.PORT || 3000;
 const STALE_MS = 60_000; // real users disappear if they stop reporting
-const users = new Map(); // id -> {id,name,gender,lat,lon,seen,sim}
+const users = new Map(); // public id -> {id,token,name,gender,lat,lon,seen,sim,inbox}
+let seq = 0; // message counter
+
+// Others can see your id, so requests are authenticated with a private token instead.
+function auth(req) {
+  const t = req.headers["x-token"];
+  if (t) for (const u of users.values()) if (u.token === t) return u;
+  return null;
+}
+function deliver(from, to, text) {
+  to.inbox.push({ seq: ++seq, from: from.id, name: from.name, gender: from.gender, text });
+  if (to.inbox.length > 100) to.inbox.shift();
+}
 
 const mPerLat = 110540;
 const mPerLon = lat => 111320 * Math.cos(lat * Math.PI / 180);
@@ -31,26 +43,27 @@ const routes = {
     const name = String(b.name || "").trim().slice(0, 24);
     if (!name || !["male", "female"].includes(b.gender)) return send(res, 400, { error: "name and gender required" });
     const id = crypto.randomUUID();
-    users.set(id, { id, name, gender: b.gender, lat: null, lon: null, seen: Date.now(), sim: false });
-    send(res, 200, { id });
+    const token = crypto.randomUUID();
+    users.set(id, { id, token, name, gender: b.gender, lat: null, lon: null, seen: Date.now(), sim: false, inbox: [] });
+    send(res, 200, { id, token });
   },
   "POST /api/loc": async (req, res) => {
     const b = await readBody(req);
-    const u = users.get(b.id);
+    const u = auth(req);
     const lat = num(b.lat), lon = num(b.lon);
     if (!u || lat === null || lon === null) return send(res, 400, { error: "bad request" });
     Object.assign(u, { lat, lon, seen: Date.now() });
     send(res, 200, { ok: true });
   },
   "POST /api/leave": async (req, res) => {
-    const b = await readBody(req);
-    for (const [id, u] of users) if (id === b.id || (u.sim && u.owner === b.id)) users.delete(id);
+    const me = auth(req);
+    if (me) for (const [id, u] of users) if (id === me.id || (u.sim && u.owner === me.id)) users.delete(id);
     send(res, 200, { ok: true });
   },
   // Test helper: scatter fake users around the caller.
   "POST /api/sim": async (req, res) => {
     const b = await readBody(req);
-    const me = users.get(b.id);
+    const me = auth(req);
     if (!me || me.lat === null) return send(res, 400, { error: "send your location first" });
     const count = Math.min(Math.max(parseInt(b.count) || 10, 1), 200);
     const names = ["Aria","Ben","Chloe","Dev","Esha","Finn","Gita","Hari","Isha","Jay","Kira","Leo","Maya","Nikhil","Orla","Pia","Quin","Ravi","Sana","Tom"];
@@ -67,9 +80,23 @@ const routes = {
     }
     send(res, 200, { ok: true });
   },
+  "POST /api/msg": async (req, res) => {
+    const b = await readBody(req);
+    const me = auth(req);
+    if (!me) return send(res, 401, { error: "please join again" });
+    const to = users.get(b.to);
+    const text = String(b.text || "").trim().slice(0, 500);
+    if (!to || to === me) return send(res, 404, { error: "that user has left" });
+    if (!text) return send(res, 400, { error: "empty message" });
+    if (Date.now() - (me.lastMsg || 0) < 500) return send(res, 429, { error: "slow down a little" });
+    me.lastMsg = Date.now();
+    if (to.sim) setTimeout(() => deliver(to, me, "Auto-reply: got \"" + text.slice(0, 100) + "\""), 1000);
+    else deliver(me, to, text);
+    send(res, 200, { ok: true });
+  },
   // Server computes relative offsets so clients never receive other users' raw coordinates.
   "GET /api/nearby": (req, res, url) => {
-    const me = users.get(url.searchParams.get("id"));
+    const me = auth(req);
     const radius = Math.min(Math.max(Number(url.searchParams.get("radius")) || 500, 50), 20000);
     if (!me) return send(res, 404, { error: "unknown user" });
     me.seen = Date.now();
@@ -82,7 +109,8 @@ const routes = {
         if (d <= radius) others.push({ id: u.id, name: u.name, gender: u.gender, x: Math.round(x), y: Math.round(y), d: Math.round(d) });
       }
     }
-    send(res, 200, { total: users.size, others });
+    const after = Number(url.searchParams.get("after")) || 0;
+    send(res, 200, { total: users.size, others, messages: me.inbox.filter(m => m.seq > after) });
   },
 };
 
