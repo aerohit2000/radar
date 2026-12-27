@@ -6,7 +6,7 @@ const path = require("path");
 const crypto = require("crypto");
 
 const PORT = process.env.PORT || 3000;
-const STALE_MS = 60_000; // real users disappear if they stop reporting
+const STALE_MS = 60_000; // hidden from radars after this long without contact, but stays signed in
 const users = new Map(); // public id -> {id,token,name,gender,lat,lon,seen,sim,inbox}
 let seq = 0; // message counter
 
@@ -104,6 +104,8 @@ const routes = {
     if (me.lat !== null) {
       for (const u of users.values()) {
         if (u.id === me.id || u.lat === null) continue;
+        const owner = u.sim ? users.get(u.owner) : u;
+        if (!owner || Date.now() - owner.seen > STALE_MS) continue;
         const x = (u.lon - me.lon) * mPerLon(me.lat), y = (u.lat - me.lat) * mPerLat;
         const d = Math.hypot(x, y);
         if (d <= radius) others.push({ id: u.id, name: u.name, gender: u.gender, x: Math.round(x), y: Math.round(y), d: Math.round(d) });
@@ -128,16 +130,14 @@ const server = http.createServer(async (req, res) => {
   });
 });
 
-// housekeeping + random walk for simulated users
+// random walk for simulated users (real users are only removed when they tap Leave)
 setInterval(() => {
-  const now = Date.now();
   for (const [id, u] of users) {
-    if (u.sim) {
-      const step = 8, a = Math.random() * 2 * Math.PI;
-      u.lat += (Math.cos(a) * step) / mPerLat;
-      u.lon += (Math.sin(a) * step) / mPerLon(u.lat);
-      if (!users.has(u.owner)) users.delete(id);
-    } else if (now - u.seen > STALE_MS) users.delete(id);
+    if (!u.sim) continue;
+    const step = 8, a = Math.random() * 2 * Math.PI;
+    u.lat += (Math.cos(a) * step) / mPerLat;
+    u.lon += (Math.sin(a) * step) / mPerLon(u.lat);
+    if (!users.has(u.owner)) users.delete(id);
   }
 }, 2000);
 

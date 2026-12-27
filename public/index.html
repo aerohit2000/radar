@@ -2,13 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Nearby Radar</title>
 <style>
   * { box-sizing:border-box; }
   body { margin:0; font-family:system-ui,sans-serif; background:#0b0f14; color:#eee; min-height:100vh; display:flex; flex-direction:column; align-items:center; }
   .screen { width:100%; max-width:520px; padding:1rem; display:flex; flex-direction:column; align-items:center; gap:1rem; }
   .hidden { display:none !important; }
+  body.radar { height:100dvh; min-height:0; overflow:hidden; overscroll-behavior:none; }
   h1 { font-size:1.3rem; margin:1rem 0 0; }
   form, .panel { background:#161c24; padding:1.2rem; border-radius:12px; width:100%; display:flex; flex-direction:column; gap:.8rem; }
   input[type=text] { padding:.7rem; border-radius:8px; border:1px solid #333; background:#0b0f14; color:#eee; font-size:1rem; }
@@ -21,7 +22,7 @@
   button.primary { background:#2f8bff; border-color:#2f8bff; font-weight:600; }
   .bar { display:flex; gap:.6rem; flex-wrap:wrap; justify-content:center; align-items:center; font-size:.9rem; }
   #radarScreen { position:fixed; top:0; bottom:0; left:50%; transform:translateX(-50%); width:100%; max-width:520px; display:flex; flex-direction:column; }
-  #radarArea { flex:0 0 75%; position:relative; min-height:0; background:#0e222b; border:2px solid #3ddc97; overflow:hidden; }
+  #radarArea { flex:1; position:relative; min-height:0; background:#0e222b; overflow:hidden; touch-action:none; }
   #radar { position:absolute; inset:0; width:100%; height:100%; touch-action:manipulation; }
   .overlay { position:absolute; left:0; right:0; padding:.4rem; pointer-events:none; }
   .overlay > *, .overlay .bar > * { pointer-events:auto; }
@@ -30,19 +31,21 @@
   #bottomBar { bottom:0; display:flex; flex-direction:column; align-items:center; gap:.3rem; }
   .info { font-size:.85rem; color:#cde; text-align:center; text-shadow:0 1px 3px #000; }
   .err { color:#f88; }
-  #chat { flex:0 0 25%; min-height:0; display:flex; flex-direction:column; gap:.35rem; background:#161c24; padding:.4rem .5rem; }
-  #chatHead { display:flex; align-items:center; gap:.5rem; white-space:nowrap; }
-  #chatTitle { max-width:40%; overflow:hidden; text-overflow:ellipsis; }
-  #chats { flex:1; display:flex; gap:.3rem; overflow-x:auto; }
-  #chatHead button { padding:.15rem .5rem; font-size:.8rem; flex:none; }
-  #chatLog { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:.3rem; background:#0b0f14; border-radius:8px; padding:.4rem; font-size:.9rem; }
-  .msg { max-width:80%; padding:.3rem .6rem; border-radius:12px; background:#2a3441; align-self:flex-start; overflow-wrap:anywhere; white-space:pre-wrap; }
-  .msg.mine { align-self:flex-end; background:#1f5fbf; }
-  .empty { margin:auto; color:#789; }
+  #chat { position:absolute; left:8px; right:8px; bottom:8px; height:35%; min-height:220px; display:flex; flex-direction:column; gap:.4rem; background:#fff; color:#111; padding:.6rem; border-radius:16px; box-shadow:0 6px 24px #000a; }
+  #chatHead { display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
+  #chatTitle { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #chatClose { padding:.15rem .55rem; font-size:.85rem; background:#eef0f3; border-color:#d5d9e0; color:#111; }
+  #chats { display:flex; gap:.3rem; overflow-x:auto; max-width:100%; }
+  #chats button { flex:none; }
+  #chatLog { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:.3rem; font-size:.9rem; }
+  .msg { max-width:80%; padding:.3rem .6rem; border-radius:12px; background:#eef0f3; align-self:flex-start; overflow-wrap:anywhere; white-space:pre-wrap; }
+  .msg.mine { align-self:flex-end; background:#1f5fbf; color:#fff; }
+  .empty { margin:auto; color:#777; }
   #chatForm { display:flex; flex-direction:row; gap:.4rem; padding:0; background:none; }
   #chatForm input, #chatForm button { padding:.45rem .7rem; }
   #chatText { flex:1; min-width:0; }
-  button:disabled, input:disabled { opacity:.5; cursor:default; }
+  #chatForm input[type=text] { background:#f4f5f7; color:#111; border-color:#d5d9e0; }
+  #chatForm button { color:#fff; }
   .chip.unread { border-color:#ff4d4d; }
 </style>
 </head>
@@ -62,7 +65,7 @@
   </form>
 </div>
 
-<!-- Radar screen: radar on the top 75%, chat card fixed to the bottom 25% -->
+<!-- Radar screen: full-screen radar; the chat card pops up only when chatting -->
 <div class="hidden" id="radarScreen">
   <div id="radarArea">
     <svg id="radar"></svg>
@@ -77,12 +80,13 @@
       </div>
     </div>
     <div class="overlay" id="bottomBar">
+      <div id="chats"></div>
       <div class="info" id="info">Getting your location…</div>
       <div class="bar"><button id="sim">Add 20 test users</button><span id="count" style="color:#9ab"></span></div>
     </div>
   </div>
-  <div id="chat">
-    <div id="chatHead"><b id="chatTitle">Chat</b><div id="chats"></div><button id="chatClose">✕</button></div>
+  <div id="chat" class="hidden">
+    <div id="chatHead"><b id="chatTitle"></b><button id="chatClose" aria-label="Close chat">✕</button></div>
     <div id="chatLog"></div>
     <form id="chatForm">
       <input type="text" id="chatText" placeholder="Type a message" maxlength="500" autocomplete="off">
@@ -96,9 +100,9 @@
 const $ = id => document.getElementById(id);
 const COLORS = { male:"#2f8bff", female:"#ff69b4" };
 const PIN = "M0 0C-3 -5 -8 -9 -8 -16a8 8 0 0 1 16 0c0 7 -5 11 -8 16zM0 -13a3 3 0 1 0 0 -6a3 3 0 0 0 0 6z";
-let me = JSON.parse(sessionStorage.getItem("me") || "null"); // per-tab, so several tabs = several users
+let me = JSON.parse(localStorage.getItem("me") || "null"); // stays signed in until Leave
 if (me && !me.token) me = null; // session from an older version
-let chats = JSON.parse(sessionStorage.getItem("chats") || "{}"), lastSeq = +sessionStorage.getItem("lastSeq") || 0;
+let chats = JSON.parse(localStorage.getItem("chats") || "{}"), lastSeq = +localStorage.getItem("lastSeq") || 0;
 let pos = null, radius = 500, others = [], selected = null, watchId = null, timers = [];
 
 const api = (method, url, body) => fetch(url, { method, headers:{ "Content-Type":"application/json", ...(me && { "X-Token": me.token }) }, body: body ? JSON.stringify(body) : undefined }).then(r => r.json());
@@ -107,13 +111,34 @@ $("joinForm").onsubmit = async e => {
   e.preventDefault();
   const r = await api("POST", "/api/join", { name: $("name").value, gender: document.querySelector("[name=gender]:checked").value });
   if (r.error) { $("joinErr").textContent = r.error; return; }
-  sessionStorage.removeItem("chats"); sessionStorage.removeItem("lastSeq"); chats = {}; lastSeq = 0;
+  resetChats();
   me = { id: r.id, token: r.token, name: $("name").value.trim(), gender: document.querySelector("[name=gender]:checked").value };
-  sessionStorage.setItem("me", JSON.stringify(me));
+  localStorage.setItem("me", JSON.stringify(me));
   startRadar();
 };
 
+function resetChats() {
+  chats = {}; lastSeq = 0; selected = null;
+  localStorage.removeItem("chats"); localStorage.removeItem("lastSeq");
+}
+
+// The server keeps users in memory, so after a restart sign in again without asking.
+let rejoining = false;
+async function rejoin() {
+  if (rejoining) return;
+  rejoining = true;
+  try {
+    const r = await api("POST", "/api/join", { name: me.name, gender: me.gender });
+    if (r.error) return;
+    me = { ...me, id: r.id, token: r.token };
+    localStorage.setItem("me", JSON.stringify(me));
+    resetChats(); renderChat();
+    if (pos) await api("POST", "/api/loc", { lat: pos.latitude, lon: pos.longitude });
+  } finally { rejoining = false; }
+}
+
 function startRadar() {
+  document.body.classList.add("radar");
   $("joinScreen").classList.add("hidden");
   $("radarScreen").classList.remove("hidden");
   renderChat();
@@ -134,9 +159,7 @@ async function poll() {
   const { clientWidth: w, clientHeight: h } = $("radar");
   const reach = Math.ceil(radius * Math.hypot(1, h / (w || 1)));
   const r = await api("GET", `/api/nearby?radius=${reach}&after=${lastSeq}`);
-  if (r.error) { // server restarted / session expired
-    sessionStorage.removeItem("me"); location.reload(); return;
-  }
+  if (r.error) { if (r.error === "unknown user") rejoin(); return; }
   others = r.others;
   receive(r.messages);
   $("count").textContent = `${r.total} online`;
@@ -195,8 +218,8 @@ function updateInfo() {
 }
 
 function saveChats() {
-  sessionStorage.setItem("chats", JSON.stringify(chats));
-  sessionStorage.setItem("lastSeq", lastSeq);
+  localStorage.setItem("chats", JSON.stringify(chats));
+  localStorage.setItem("lastSeq", lastSeq);
 }
 function receive(messages) {
   let changed = false;
@@ -225,11 +248,10 @@ function renderChat() {
     return b;
   }));
   const c = chats[selected];
-  $("chatTitle").textContent = c ? c.name : "Chat";
-  $("chatClose").classList.toggle("hidden", !c);
-  $("chatText").disabled = $("chatSend").disabled = !c;
-  if (!c) $("chatErr").textContent = "";
-  const rows = (c ? c.msgs : []).map(m => {
+  $("chat").classList.toggle("hidden", !c);
+  if (!c) return;
+  $("chatTitle").textContent = c.name;
+  const rows = c.msgs.map(m => {
     const d = document.createElement("div");
     d.className = m.mine ? "msg mine" : "msg";
     d.textContent = m.text;
@@ -238,7 +260,7 @@ function renderChat() {
   if (!rows.length) {
     const d = document.createElement("div");
     d.className = "empty";
-    d.textContent = c ? "Say hello" : "Tap a pin to start chatting";
+    d.textContent = "Say hello";
     rows.push(d);
   }
   $("chatLog").replaceChildren(...rows);
@@ -263,12 +285,17 @@ $("sim").onclick = async () => {
 };
 $("leave").onclick = async () => {
   await api("POST", "/api/leave", {});
-  sessionStorage.clear();
+  localStorage.clear();
   location.reload();
 };
 window.addEventListener("pagehide", () => {}); // user stays until stale (60s) unless they tap Leave
 
 window.addEventListener("resize", () => { if (me) draw(); });
+// keep the chat card above the phone keyboard
+window.visualViewport?.addEventListener("resize", () => {
+  const v = visualViewport;
+  $("chat").style.bottom = Math.max(8, innerHeight - v.height - v.offsetTop + 8) + "px";
+});
 if (me) startRadar();
 </script>
 </body>
