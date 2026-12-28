@@ -34,6 +34,15 @@ function offset(from, to) {
   return { x: d * Math.sin(b), y: d * Math.cos(b), d };
 }
 
+// Privacy: anyone within 100 m is reported as 1 km away (same direction).
+// Done here so the real distance never reaches the other person's device.
+const NEAR_M = 100, SHOWN_M = 1000;
+function blur(o) {
+  if (o.d > NEAR_M) return o;
+  const k = o.d ? SHOWN_M / o.d : 0;
+  return { x: o.x * k, y: o.d ? o.y * k : SHOWN_M, d: SHOWN_M };
+}
+
 function send(res, code, body) {
   res.writeHead(code, { "Content-Type": "application/json" });
   res.end(JSON.stringify(body));
@@ -116,7 +125,7 @@ const routes = {
         if (u.id === me.id || u.lat === null) continue;
         const owner = u.sim ? users.get(u.owner) : u;
         if (!owner || Date.now() - owner.seen > STALE_MS) continue;
-        const { x, y, d } = offset(me, u);
+        const { x, y, d } = blur(offset(me, u));
         if (d <= radius) others.push({ id: u.id, name: u.name, gender: u.gender, x: Math.round(x), y: Math.round(y), d: Math.round(d) });
       }
     }
