@@ -34,13 +34,22 @@ function offset(from, to) {
   return { x: d * Math.sin(b), y: d * Math.cos(b), d };
 }
 
-// Privacy: anyone within 100 m is reported as 1 km away (same direction).
-// Done here so the real distance never reaches the other person's device.
-const NEAR_M = 100, SHOWN_M = 1000;
-function blur(o) {
-  if (o.d > NEAR_M) return o;
-  const k = o.d ? SHOWN_M / o.d : 0;
-  return { x: o.x * k, y: o.d ? o.y * k : SHOWN_M, d: SHOWN_M };
+// Privacy: exact positions are never stored. Each one is rounded to the centre of a
+// square about 1 km wide, and nothing is ever reported as closer than 1 km.
+const CELL_M = 1000;
+function coarse(prev, lat, lon) {
+  // stay in the old square until clearly outside it, so pins don't flip at an edge
+  if (prev.lat !== null && Math.abs(lat - prev.lat) * mPerLat < CELL_M * 0.65
+    && Math.abs(lon - prev.lon) * mPerLon(prev.lat) < CELL_M * 0.65) return { lat: prev.lat, lon: prev.lon };
+  const dLat = CELL_M / mPerLat;
+  const cLat = (Math.floor(lat / dLat) + 0.5) * dLat;
+  const dLon = CELL_M / Math.max(mPerLon(cLat), 1000);
+  return { lat: cLat, lon: (Math.floor(lon / dLon) + 0.5) * dLon };
+}
+function floor(o) {
+  if (o.d >= CELL_M) return o;
+  const k = o.d ? CELL_M / o.d : 0;
+  return { x: o.x * k, y: o.d ? o.y * k : CELL_M, d: CELL_M };
 }
 
 function send(res, code, body) {
@@ -71,7 +80,7 @@ const routes = {
     const u = auth(req);
     const lat = num(b.lat), lon = num(b.lon);
     if (!u || lat === null || lon === null) return send(res, 400, { error: "bad request" });
-    Object.assign(u, { lat, lon, seen: Date.now() });
+    Object.assign(u, coarse(u, lat, lon), { seen: Date.now() });
     send(res, 200, { ok: true });
   },
   // App minimised or screen off: forget the location, keep the user signed in.
@@ -132,7 +141,7 @@ const routes = {
         const owner = u.sim ? users.get(u.owner) : u;
         // test users sit around their owner, so they are hidden along with them
         if (!owner || owner.lat === null || Date.now() - owner.seen > STALE_MS) continue;
-        const { x, y, d } = blur(offset(me, u));
+        const { x, y, d } = floor(offset(me, u));
         if (d <= radius) others.push({ id: u.id, name: u.name, gender: u.gender, x: Math.round(x), y: Math.round(y), d: Math.round(d) });
       }
     }
