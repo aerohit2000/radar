@@ -75,6 +75,8 @@
         <label>Range <select id="radius">
           <option value="100">100 m</option><option value="500" selected>500 m</option>
           <option value="1000">1 km</option><option value="2000">2 km</option><option value="5000">5 km</option>
+          <option value="10000">10 km</option><option value="50000">50 km</option><option value="100000">100 km</option>
+          <option value="500000">500 km</option><option value="1000000">1000 km</option><option value="5000000">5000 km</option>
         </select></label>
         <button id="leave">Leave</button>
       </div>
@@ -166,7 +168,11 @@ async function poll() {
   draw();
 }
 
-function fmt(m) { return m < 1000 ? m + " m" : (m / 1000).toFixed(2) + " km"; }
+function fmt(m) {
+  if (m < 1000) return m + " m";
+  const km = m / 1000;
+  return (km < 10 ? km.toFixed(2) : km < 100 ? km.toFixed(1) : Math.round(km)) + " km";
+}
 
 // range = distance from you to the left or right edge; the taller top and bottom show a bit further
 function view() {

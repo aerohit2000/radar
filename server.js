@@ -24,6 +24,16 @@ function deliver(from, to, text) {
 const mPerLat = 110540;
 const mPerLon = lat => 111320 * Math.cos(lat * Math.PI / 180);
 
+// Great-circle distance and compass bearing, so positions stay right over thousands of km.
+function offset(from, to) {
+  const rad = Math.PI / 180, R = 6371000;
+  const p1 = from.lat * rad, p2 = to.lat * rad, dl = (to.lon - from.lon) * rad;
+  const h = Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  const d = 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  const b = Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl));
+  return { x: d * Math.sin(b), y: d * Math.cos(b), d };
+}
+
 function send(res, code, body) {
   res.writeHead(code, { "Content-Type": "application/json" });
   res.end(JSON.stringify(body));
@@ -97,7 +107,7 @@ const routes = {
   // Server computes relative offsets so clients never receive other users' raw coordinates.
   "GET /api/nearby": (req, res, url) => {
     const me = auth(req);
-    const radius = Math.min(Math.max(Number(url.searchParams.get("radius")) || 500, 50), 20000);
+    const radius = Math.min(Math.max(Number(url.searchParams.get("radius")) || 500, 50), 20100000); // up to halfway round the Earth
     if (!me) return send(res, 404, { error: "unknown user" });
     me.seen = Date.now();
     const others = [];
@@ -106,8 +116,7 @@ const routes = {
         if (u.id === me.id || u.lat === null) continue;
         const owner = u.sim ? users.get(u.owner) : u;
         if (!owner || Date.now() - owner.seen > STALE_MS) continue;
-        const x = (u.lon - me.lon) * mPerLon(me.lat), y = (u.lat - me.lat) * mPerLat;
-        const d = Math.hypot(x, y);
+        const { x, y, d } = offset(me, u);
         if (d <= radius) others.push({ id: u.id, name: u.name, gender: u.gender, x: Math.round(x), y: Math.round(y), d: Math.round(d) });
       }
     }
