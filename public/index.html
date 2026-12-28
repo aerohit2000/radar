@@ -72,12 +72,6 @@
     <div class="overlay" id="topBar">
       <div class="bar">
         <b id="me"></b>
-        <label>Range <select id="radius">
-          <option value="100">100 m</option><option value="500" selected>500 m</option>
-          <option value="1000">1 km</option><option value="2000">2 km</option><option value="5000">5 km</option>
-          <option value="10000">10 km</option><option value="50000">50 km</option><option value="100000">100 km</option>
-          <option value="500000">500 km</option><option value="1000000">1000 km</option><option value="5000000">5000 km</option>
-        </select></label>
         <button id="leave">Leave</button>
       </div>
     </div>
@@ -105,7 +99,8 @@ const PIN = "M0 0C-3 -5 -8 -9 -8 -16a8 8 0 0 1 16 0c0 7 -5 11 -8 16zM0 -13a3 3 0
 let me = JSON.parse(localStorage.getItem("me") || "null"); // stays signed in until Leave
 if (me && !me.token) me = null; // session from an older version
 let chats = JSON.parse(localStorage.getItem("chats") || "{}"), lastSeq = +localStorage.getItem("lastSeq") || 0;
-let pos = null, radius = 500, others = [], selected = null, watchId = null, timers = [];
+const MIN_RANGE = 1000, MAX_RANGE = 5000000; // metres: 1 km to 5000 km
+let pos = null, radius = MIN_RANGE, others = [], selected = null, watchId = null, timers = [];
 
 const api = (method, url, body) => fetch(url, { method, headers:{ "Content-Type":"application/json", ...(me && { "X-Token": me.token }) }, body: body ? JSON.stringify(body) : undefined }).then(r => r.json());
 
@@ -157,10 +152,7 @@ function startRadar() {
 }
 
 async function poll() {
-  // the area is taller than it is wide, so ask far enough to reach its corners
-  const { clientWidth: w, clientHeight: h } = $("radar");
-  const reach = Math.ceil(radius * Math.hypot(1, h / (w || 1)));
-  const r = await api("GET", `/api/nearby?radius=${reach}&after=${lastSeq}`);
+  const r = await api("GET", `/api/nearby?radius=${MAX_RANGE}&after=${lastSeq}`);
   if (r.error) { if (r.error === "unknown user") rejoin(); return; }
   others = r.others;
   receive(r.messages);
@@ -174,18 +166,25 @@ function fmt(m) {
   return (km < 10 ? km.toFixed(2) : km < 100 ? km.toFixed(1) : Math.round(km)) + " km";
 }
 
-// range = distance from you to the left or right edge; the taller top and bottom show a bit further
+// Round up to a tidy value, so the zoom doesn't twitch every time someone moves a few metres.
+function tidy(m) {
+  const p = 10 ** Math.floor(Math.log10(m));
+  return p * [1, 1.5, 2, 3, 5, 7.5, 10].find(k => k * p >= m);
+}
+
+// Zoom to fit the furthest person. radius = distance from you to the left or right edge.
 function view() {
   const svg = $("radar"), W = svg.clientWidth, H = svg.clientHeight;
-  const scale = (W / 2 - 12) / radius;
-  const shown = others.filter(o => Math.abs(o.x * scale) <= W / 2 - 10 && o.y * scale <= H / 2 - 55 && -o.y * scale <= H / 2 - 70);
-  return { svg, W, H, scale, shown };
+  const halfW = W / 2 - 12, halfH = Math.max(H / 2 - 70, 50); // room left for the top and bottom bars
+  const need = Math.max(0, ...others.map(o => Math.max(Math.abs(o.x), Math.abs(o.y) * halfW / halfH)));
+  radius = Math.min(Math.max(tidy(Math.max(need, 1)), MIN_RANGE), MAX_RANGE);
+  return { svg, W, H, scale: halfW / radius };
 }
 
 function draw() {
-  const { svg, W, H, scale, shown } = view();
+  const { svg, W, H, scale } = view();
   svg.setAttribute("viewBox", `${-W/2} ${-H/2} ${W} ${H}`);
-  const step = radius / 3, gap = step * scale, far = Math.hypot(W, H) / 2;
+  const step = tidy(radius / 3), gap = step * scale, far = Math.hypot(W, H) / 2;
   let s = "";
   for (let k = -Math.floor(W / 2 / gap); k <= W / 2 / gap; k++)
     s += `<line x1="${k*gap}" y1="${-H/2}" x2="${k*gap}" y2="${H/2}" stroke="#3ddc97${k ? "22" : "55"}"/>`;
@@ -196,7 +195,7 @@ function draw() {
     <text x="6" y="${-H/2+58}" fill="#3ddc97" font-size="13">N</text>
     <g><line x1="0" y1="0" x2="0" y2="${-far}" stroke="#3ddc97" stroke-width="1.5" opacity=".5">
       <animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="4s" repeatCount="indefinite"/></line></g>`;
-  for (const o of shown) {
+  for (const o of others) {
     const px = o.x * scale, py = -o.y * scale;
     const sel = selected === o.id;
     s += `<g class="pin" data-id="${o.id}" transform="translate(${px.toFixed(1)},${py.toFixed(1)})" style="cursor:pointer">
@@ -218,8 +217,8 @@ function updateInfo() {
   if (sel) $("info").textContent = `${sel.name} · ${sel.gender} · ${fmt(sel.d)} away`;
   else if (!pos) $("info").textContent = "Getting your location…";
   else {
-    const n = view().shown.length;
-    $("info").textContent = n ? `${n} nearby — tap a pin to message` : `Nobody within ${fmt(radius)}`;
+    const n = others.length;
+    $("info").textContent = n ? `${n} nearby — tap a pin to message` : `Nobody within ${fmt(MAX_RANGE)}`;
   }
 }
 
@@ -284,7 +283,6 @@ $("chatForm").onsubmit = async e => {
   saveChats(); renderChat();
 };
 
-$("radius").onchange = e => { radius = +e.target.value; poll(); };
 $("sim").onclick = async () => {
   const r = await api("POST", "/api/sim", { count: 20 });
   if (r.error) $("info").innerHTML = `<span class="err">${r.error}</span>`; else poll();
