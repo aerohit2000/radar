@@ -205,8 +205,7 @@ function draw() {
       ${sel ? `<text y="-32" text-anchor="middle" fill="#fff" font-size="13">${o.name.replace(/&/g,"&amp;").replace(/</g,"&lt;")}</text>` : ""}</g>`;
   }
   // me: always at the centre
-  s += `<g><circle r="18" fill="${COLORS[me.gender]}22"><animate attributeName="r" values="10;24;10" dur="2.4s" repeatCount="indefinite"/></circle>
-    <path d="${PIN}" fill="${COLORS[me.gender]}" stroke="#fff" stroke-width="1.5" transform="scale(1.3)"/></g>`;
+  s += `<circle id="meDot" r="2.5" fill="#fff" pointer-events="none"/>`; // 5px across
   svg.innerHTML = s;
   svg.querySelectorAll(".pin").forEach(g => g.onclick = () => { openChat(g.dataset.id); });
   updateInfo();
