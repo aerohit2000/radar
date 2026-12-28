@@ -74,6 +74,12 @@ const routes = {
     Object.assign(u, { lat, lon, seen: Date.now() });
     send(res, 200, { ok: true });
   },
+  // App minimised or screen off: forget the location, keep the user signed in.
+  "POST /api/hide": (req, res) => {
+    const u = auth(req);
+    if (u) u.lat = u.lon = null;
+    send(res, 200, { ok: true });
+  },
   "POST /api/leave": async (req, res) => {
     const me = auth(req);
     if (me) for (const [id, u] of users) if (id === me.id || (u.sim && u.owner === me.id)) users.delete(id);
@@ -124,7 +130,8 @@ const routes = {
       for (const u of users.values()) {
         if (u.id === me.id || u.lat === null) continue;
         const owner = u.sim ? users.get(u.owner) : u;
-        if (!owner || Date.now() - owner.seen > STALE_MS) continue;
+        // test users sit around their owner, so they are hidden along with them
+        if (!owner || owner.lat === null || Date.now() - owner.seen > STALE_MS) continue;
         const { x, y, d } = blur(offset(me, u));
         if (d <= radius) others.push({ id: u.id, name: u.name, gender: u.gender, x: Math.round(x), y: Math.round(y), d: Math.round(d) });
       }

@@ -141,7 +141,14 @@ function startRadar() {
   renderChat();
   $("me").innerHTML = `<span style="color:${COLORS[me.gender]}">●</span> ${me.name}`;
   if (!navigator.geolocation) { $("info").innerHTML = '<span class="err">Geolocation not supported.</span>'; return; }
+  if (!document.hidden) goLive();
+}
+
+// Location is only shared while the app is on screen.
+function goLive() {
+  if (watchId !== null) return;
   watchId = navigator.geolocation.watchPosition(p => {
+    if (document.hidden) return;
     pos = p.coords;
     api("POST", "/api/loc", { lat: pos.latitude, lon: pos.longitude });
   }, err => {
@@ -291,7 +298,19 @@ $("leave").onclick = async () => {
   localStorage.clear();
   location.reload();
 };
-window.addEventListener("pagehide", () => {}); // user stays until stale (60s) unless they tap Leave
+
+function goHidden() {
+  if (watchId === null) return;
+  navigator.geolocation.clearWatch(watchId);
+  timers.forEach(clearInterval);
+  watchId = null; timers = []; pos = null;
+  // keepalive lets the request finish while the page is being suspended or closed
+  fetch("/api/hide", { method: "POST", headers: { "X-Token": me.token }, keepalive: true });
+}
+document.addEventListener("visibilitychange", () => {
+  if (!me) return;
+  if (document.hidden) goHidden(); else goLive();
+});
 
 window.addEventListener("resize", () => { if (me) draw(); });
 // keep the chat card above the phone keyboard
